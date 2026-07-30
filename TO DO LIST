@@ -1,0 +1,23 @@
+LANRecon Pro development notes
+
+Completed through 0.4.0
+- Windows 0.4.0 interactive batch launcher with runtime health checks and short console aliases
+- Explicit endpoint/subnet scope selection
+- Nmap prompt with safe default; unattended Nmap requires --use-nmap
+- Pre-scan address safety cap and bounded discovery retries/timeouts
+- Gateway, DNS resolver, ARP/neighbor, and configured-route topology evidence
+- Confidence-labelled inferred topology links
+- Individual private-device inspection with service fingerprints and remediation
+- Local DNS PTR/A inventory for discovered assets (no brute force or zone transfer)
+- Local firewall product/profile state, rule-count summary, and listening TCP ports
+- Network-level segmentation indicators and expanded exposed-service checks
+- Local broadcast-domain ARP/MAC inventory with local OUI vendor mapping
+- Windows/Linux/macOS/smart-device categorization with confidence and source
+- Optional Nmap OS fingerprints and observed traceroute hops
+- Explicit anonymous/guest SMB and NFS share enumeration with share exposure risks
+- JSON, text, and interactive HTML graph reporting
+
+Future authenticated integrations
+- Read-only LLDP/SNMP/controller inventory for exact switch/VLAN/physical topology
+- Credential-safe remote firewall policy collection through approved management channels
+- Offline, signed vulnerability-feed import for version-to-CVE correlation
