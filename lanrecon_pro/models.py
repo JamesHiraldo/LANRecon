@@ -1,5 +1,5 @@
 from dataclasses import dataclass, field, asdict
-from typing import Dict, List
+from typing import Dict, List, Optional
 
 @dataclass
 class NetworkProfile:
@@ -22,6 +22,7 @@ class WebFinding:
     status_code: int
     title: str = ""
     finding: str = ""
+    tls_certificate_status: str = "not_applicable"
 
 @dataclass
 class RiskFinding:
@@ -31,6 +32,10 @@ class RiskFinding:
     evidence: str
     recommendation: str
     confidence: str = "high"
+    source_type: str = "active"
+    evidence_type: str = "active_assessment"
+    cve_ids: List[str] = field(default_factory=list)
+    references: List[str] = field(default_factory=list)
 
 @dataclass
 class DNSRecord:
@@ -95,8 +100,11 @@ class HostResult:
     route_hops: List[RouteHop] = field(default_factory=list)
     shares: List[ShareFinding] = field(default_factory=list)
     open_ports: Dict[int, str] = field(default_factory=dict)
+    service_details: Dict[int, Dict[str, str]] = field(default_factory=dict)
     web_findings: List[WebFinding] = field(default_factory=list)
     risks: List[RiskFinding] = field(default_factory=list)
+    passive_observed_protocols: List[str] = field(default_factory=list)
+    passive_evidence_sources: List[str] = field(default_factory=list)
 
 @dataclass
 class ScanReport:
@@ -109,6 +117,7 @@ class ScanReport:
     network_risks: List[RiskFinding] = field(default_factory=list)
     arp_entries: List[ARPEntry] = field(default_factory=list)
     scan_options: Dict[str, object] = field(default_factory=dict)
+    passive_monitoring: Optional[Dict[str, object]] = None
 
     def to_dict(self):
         return asdict(self)

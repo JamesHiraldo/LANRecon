@@ -71,6 +71,7 @@ def nmap_service_scan(
     for host in scanner.all_hosts():
         h = scanner[host]
         open_ports = {}
+        service_details = {}
         for proto in h.all_protocols():
             for port in h[proto].keys():
                 pdata = h[proto][port]
@@ -79,6 +80,16 @@ def nmap_service_scan(
                     version = pdata.get("version", "")
                     name = pdata.get("name", "unknown")
                     open_ports[int(port)] = " ".join(x for x in [name, product, version] if x).strip()
+                    raw_cpe = pdata.get("cpe", "")
+                    cpe = ",".join(map(str, raw_cpe)) if isinstance(raw_cpe, list) else str(raw_cpe or "")
+                    service_details[int(port)] = {
+                        "protocol": str(proto),
+                        "name": str(name),
+                        "product": str(product),
+                        "version": str(version),
+                        "extra_info": str(pdata.get("extrainfo", "")),
+                        "cpe": cpe,
+                    }
         os_guess = "unknown"
         os_accuracy = "unknown"
         if "osmatch" in h and h["osmatch"]:
@@ -98,6 +109,7 @@ def nmap_service_scan(
             ))
         out[host] = {
             "open_ports": open_ports,
+            "service_details": service_details,
             "os_guess": os_guess,
             "os_accuracy": os_accuracy,
             "route_hops": route_hops,
