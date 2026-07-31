@@ -1,11 +1,13 @@
 from __future__ import annotations
 
 import ctypes
+import ctypes.util
 import hashlib
 import ipaddress
 import os
 import platform
 import socket
+import stat
 import struct
 import tempfile
 from pathlib import Path
@@ -32,7 +34,12 @@ def _path_is_within(path: Path, parent: Path) -> bool:
         return False
 
 
-def validate_tool_path(raw_path: str) -> Path:
+SUPPORTED_PROVIDERS = {"alandau-windows": "windows", "dsniff-linux": "linux"}
+
+
+def validate_tool_path(raw_path: str, provider: str, platform_name: str) -> Path:
+    if provider not in SUPPORTED_PROVIDERS:
+        raise ValueError("--arp-tool-provider must be alandau-windows or dsniff-linux")
     if not raw_path or any(char in raw_path for char in ("\x00", "\r", "\n")):
         raise ValueError("--arp-tool-path must be an explicitly supplied executable path")
     path = Path(raw_path).expanduser()
@@ -45,7 +52,7 @@ def validate_tool_path(raw_path: str) -> Path:
         raise ValueError("symbolic-link executable paths are not accepted")
     if not resolved.is_file():
         raise ValueError("the supplied ARP utility does not exist or is not a regular file")
-    if resolved.suffix.lower() != ".exe":
+    if provider == "alandau-windows" and resolved.suffix.lower() != ".exe":
         raise ValueError("the alandau/arpspoof adapter requires a Windows .exe file")
     suspicious_roots = [Path(tempfile.gettempdir()).resolve()]
     for environment_name in ("TEMP", "TMP"):
@@ -60,6 +67,26 @@ def validate_tool_path(raw_path: str) -> Path:
             "refusing an executable from a temporary, download, attachment, or recycle location; "
             "move the verified binary to a dedicated access-controlled tools directory"
         )
+    if provider == "dsniff-linux":
+        if platform_name != "linux":
+            raise ValueError("the dsniff-linux provider is supported only on Linux")
+        if resolved.name != "arpspoof":
+            raise ValueError("the dsniff-linux provider requires an executable named exactly 'arpspoof'")
+        try:
+            mode = resolved.stat().st_mode
+        except OSError as exc:
+            raise ValueError("the supplied Linux executable metadata could not be read") from exc
+        if not mode & (stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH):
+            raise ValueError("the supplied Linux dsniff arpspoof file is not executable")
+        if mode & (stat.S_IWGRP | stat.S_IWOTH):
+            raise ValueError("the supplied Linux executable is group/world writable")
+        for parent in resolved.parents:
+            try:
+                parent_mode = parent.stat().st_mode
+            except OSError as exc:
+                raise ValueError("the Linux executable directory metadata could not be read") from exc
+            if parent_mode & (stat.S_IWGRP | stat.S_IWOTH):
+                raise ValueError(f"the Linux executable path includes a group/world-writable directory: {parent}")
     return resolved
 
 
@@ -93,6 +120,25 @@ def pe_architecture(path: Path) -> str:
         return "unknown"
 
 
+def elf_architecture(path: Path) -> str:
+    try:
+        with path.open("rb") as stream:
+            header = stream.read(20)
+        if len(header) < 20 or header[:4] != b"\x7fELF":
+            return "not-an-elf-file"
+        byte_order = "little" if header[5] == 1 else "big" if header[5] == 2 else "unknown"
+        if byte_order == "unknown":
+            return "unknown"
+        machine = int.from_bytes(header[18:20], byte_order)
+        return {0x03: "x86", 0x3E: "x64", 0x28: "arm", 0xB7: "arm64"}.get(machine, "unknown")
+    except OSError:
+        return "unknown"
+
+
+def binary_architecture(path: Path, provider: str) -> str:
+    return pe_architecture(path) if provider == "alandau-windows" else elf_architecture(path)
+
+
 def process_architecture() -> str:
     machine = platform.machine().lower()
     if machine in {"amd64", "x86_64"}:
@@ -101,11 +147,13 @@ def process_architecture() -> str:
         return "x86"
     if machine in {"arm64", "aarch64"}:
         return "arm64"
+    if machine.startswith("arm"):
+        return "arm"
     return machine or "unknown"
 
 
 def architectures_compatible(tool_arch: str, host_arch: str) -> bool:
-    if tool_arch not in {"x86", "x64", "arm64"} or host_arch not in {"x86", "x64", "arm64"}:
+    if tool_arch not in {"x86", "x64", "arm", "arm64"} or host_arch not in {"x86", "x64", "arm", "arm64"}:
         return False
     return tool_arch == host_arch or (tool_arch == "x86" and host_arch == "x64")
 
@@ -138,8 +186,11 @@ def file_version(path: Path) -> str:
         return "unavailable"
 
 
-def is_administrator() -> bool:
-    if platform.system().lower() != "windows":
+def is_administrator(platform_name: str | None = None) -> bool:
+    system = (platform_name or platform.system()).lower()
+    if system == "linux":
+        return bool(hasattr(os, "geteuid") and os.geteuid() == 0)
+    if system != "windows":
         return False
     try:
         return bool(ctypes.windll.shell32.IsUserAnAdmin())
@@ -161,8 +212,18 @@ def npcap_available() -> bool:
     )
 
 
-def windows_ip_forwarding_enabled() -> bool | None:
-    if platform.system().lower() != "windows":
+def linux_capture_backend_available() -> bool:
+    return bool(ctypes.util.find_library("pcap") and ctypes.util.find_library("net"))
+
+
+def ip_forwarding_enabled(platform_name: str | None = None) -> bool | None:
+    system = (platform_name or platform.system()).lower()
+    if system == "linux":
+        try:
+            return Path("/proc/sys/net/ipv4/ip_forward").read_text(encoding="ascii").strip() == "1"
+        except OSError:
+            return None
+    if system != "windows":
         return None
     try:
         import winreg
@@ -229,12 +290,17 @@ def _friendly_name_for_npf(npf_name: str) -> str | None:
     return None
 
 
-def resolve_interface(requested: str) -> ARPInterface:
+def resolve_interface(requested: str, platform_name: str | None = None) -> ARPInterface:
+    system = (platform_name or platform.system()).lower()
     if not requested or any(char in requested for char in ("\x00", "\r", "\n")):
-        raise ValueError("an exact Windows interface name is required")
-    if requested.isdecimal():
+        raise ValueError("an exact network interface name is required")
+    if system == "windows" and requested.isdecimal():
         raise ValueError("numeric arpspoof interface indexes are unstable; use a friendly name or exact NPF identifier")
-    friendly = _friendly_name_for_npf(requested) if requested.lower().startswith(r"\device\npf_") else requested
+    friendly = (
+        _friendly_name_for_npf(requested)
+        if system == "windows" and requested.lower().startswith(r"\device\npf_")
+        else requested
+    )
     if not friendly:
         raise ValueError("the NPF interface could not be mapped to a Windows adapter")
     names = [name for name in psutil.net_if_addrs() if name.casefold() == friendly.casefold()]
@@ -252,7 +318,9 @@ def resolve_interface(requested: str) -> ARPInterface:
         (address.address for address in psutil.net_if_addrs()[name] if address.family == psutil.AF_LINK),
         "unknown",
     )
-    tool_name = requested if requested.lower().startswith(r"\device\npf_") else _windows_npf_name(name)
+    tool_name = (
+        requested if requested.lower().startswith(r"\device\npf_") else _windows_npf_name(name)
+    ) if system == "windows" else name
     if not tool_name:
         raise ValueError("could not map the selected Windows interface to an Npcap NPF identifier")
     lowered = name.casefold()
@@ -299,8 +367,13 @@ def run_preflight(
 ) -> ARPPreflightResult:
     errors: list[str] = []
     system = (platform_name or platform.system()).lower()
-    if system != "windows":
-        errors.append("alandau/arpspoof is supported only on Windows; normal LANRecon commands remain available")
+    expected_platform = SUPPORTED_PROVIDERS.get(request.tool_provider)
+    if system not in {"windows", "linux"}:
+        errors.append("the authorized ARP assessment supports Windows and Linux only; normal LANRecon commands remain available")
+    if expected_platform is None:
+        errors.append("--arp-tool-provider must explicitly select alandau-windows or dsniff-linux")
+    elif expected_platform != system:
+        errors.append(f"provider {request.tool_provider!r} is for {expected_platform}, not {system}")
     if (
         isinstance(request.duration_seconds, bool)
         or not isinstance(request.duration_seconds, int)
@@ -324,23 +397,31 @@ def run_preflight(
         gateway = None
 
     try:
-        tool_path = validate_tool_path(request.tool_path)
+        tool_path = validate_tool_path(request.tool_path, request.tool_provider, system)
         request.tool_path = str(tool_path)
     except ValueError as exc:
         errors.append(str(exc))
         tool_path = None
     try:
-        interface = selected_interface or resolve_interface(request.interface)
+        interface = selected_interface or resolve_interface(request.interface, system)
     except ValueError as exc:
         errors.append(str(exc))
         interface = None
 
-    admin_ok = is_administrator() if administrator is None else administrator
+    admin_ok = is_administrator(system) if administrator is None else administrator
     if not admin_ok:
-        errors.append("administrative privileges are required for Npcap packet injection")
-    npcap_ok = npcap_available() if capture_driver_available is None else capture_driver_available
-    if not npcap_ok:
-        errors.append("Npcap was not detected; install/repair Npcap separately before using this mode")
+        privilege = "Administrator privileges" if system == "windows" else "root privileges (effective UID 0)"
+        errors.append(f"{privilege} are required for authorized ARP packet injection")
+    capture_backend = "Npcap" if system == "windows" else "libpcap/libnet"
+    if capture_driver_available is None:
+        driver_ok = npcap_available() if system == "windows" else linux_capture_backend_available()
+    else:
+        driver_ok = capture_driver_available
+    if not driver_ok:
+        if system == "windows":
+            errors.append("Npcap was not detected; install/repair Npcap separately before using this mode")
+        else:
+            errors.append("libpcap/libnet were not detected; install the distro's dsniff runtime dependencies separately")
 
     local_network = None
     if interface is not None:
@@ -370,21 +451,34 @@ def run_preflight(
     if gateway and not _valid_unicast_mac(gateway_mac):
         errors.append("the original gateway MAC mapping is unavailable; verify the gateway is local/reachable and populate the neighbor cache")
 
-    tool_arch = pe_architecture(tool_path) if tool_path else "unknown"
+    tool_arch = binary_architecture(tool_path, request.tool_provider) if tool_path else "unknown"
     host_arch = process_architecture()
     if tool_path and not architectures_compatible(tool_arch, host_arch):
-        errors.append(f"tool architecture {tool_arch!r} is not compatible with this {host_arch!r} Windows process")
+        errors.append(f"tool architecture {tool_arch!r} is not compatible with this {host_arch!r} process")
+    forwarding = ip_forwarding_enabled(system) if forwarding_enabled is None else forwarding_enabled
+    forwarding_required = system == "linux" and request.tool_provider == "dsniff-linux"
+    if forwarding_required and forwarding is not True:
+        errors.append(
+            "Linux IPv4 forwarding must already be enabled before dsniff arpspoof can run; "
+            "LANRecon will not change sysctl or firewall state"
+        )
     if errors:
         raise ARPPreflightError(errors)
 
-    forwarding = windows_ip_forwarding_enabled() if forwarding_enabled is None else forwarding_enabled
     warnings = [
         "The selected external utility actively changes remote ARP caches and can interrupt connectivity.",
-        "LANRecon will not modify Windows forwarding, routes, firewall, interfaces, DNS, or proxy settings.",
-        "The selected utility documents internal traffic forwarding; OS IP forwarding is therefore not required by this adapter.",
+        f"LANRecon will not modify {system} forwarding, routes, firewall, interfaces, DNS, or proxy settings.",
         "Corrective ARP messages are attempted on graceful shutdown, but remote cache restoration cannot be guaranteed.",
         "Perform --arp-dry-run before each active assessment.",
     ]
+    if system == "windows":
+        warnings.append(
+            "The alandau utility documents internal traffic forwarding; Windows IP forwarding is not required by this adapter."
+        )
+    else:
+        warnings.append(
+            "dsniff requires Linux IPv4 forwarding, which preflight observed as already enabled; LANRecon will not alter it."
+        )
     if request.pcap_path:
         warnings.append(
             "The explicitly requested PCAP may contain sensitive or regulated traffic; protect and delete it according to policy."
@@ -396,11 +490,13 @@ def run_preflight(
         target_mac=target_mac.replace("-", ":").lower(),
         gateway_mac=gateway_mac.replace("-", ":").lower(),
         tool_sha256=sha256_file(tool_path),
-        tool_version=file_version(tool_path),
+        tool_version=file_version(tool_path) if system == "windows" else "not executed during preflight",
         tool_architecture=tool_arch,
         process_architecture=host_arch,
-        npcap_available=npcap_ok,
+        platform_name=system,
+        capture_backend=capture_backend,
+        capture_driver_available=driver_ok,
         os_ip_forwarding_enabled=forwarding,
-        forwarding_required=False,
+        forwarding_required=forwarding_required,
         warnings=warnings,
     )

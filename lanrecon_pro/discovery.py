@@ -3,7 +3,7 @@ import platform
 import socket
 import subprocess
 from concurrent.futures import ThreadPoolExecutor, as_completed
-from typing import Dict, Iterable, List, Set
+from typing import List, Set
 
 
 def _ping_cmd(ip: str) -> List[str]:

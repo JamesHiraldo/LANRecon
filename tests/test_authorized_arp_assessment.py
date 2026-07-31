@@ -1,6 +1,7 @@
 import argparse
 import io
 import json
+import signal
 import sys
 import time
 from pathlib import Path
@@ -30,6 +31,7 @@ from lanrecon_pro.passive.models import Direction, PacketEvent, PassiveFinding, 
 
 def _request(**overrides):
     values = {
+        "tool_provider": "alandau-windows",
         "tool_path": r"C:\SecurityTools\arpspoof.exe",
         "target_ip": "192.168.50.25",
         "gateway_ip": "192.168.50.1",
@@ -54,8 +56,8 @@ def _interface():
 
 
 def _mock_tool_validation(monkeypatch):
-    monkeypatch.setattr(arp_preflight, "validate_tool_path", lambda _value: Path(__file__))
-    monkeypatch.setattr(arp_preflight, "pe_architecture", lambda _path: "x64")
+    monkeypatch.setattr(arp_preflight, "validate_tool_path", lambda *_args: Path(__file__))
+    monkeypatch.setattr(arp_preflight, "binary_architecture", lambda _path, _provider: "x64")
     monkeypatch.setattr(arp_preflight, "process_architecture", lambda: "x64")
     monkeypatch.setattr(arp_preflight, "sha256_file", lambda _path: "a" * 64)
     monkeypatch.setattr(arp_preflight, "file_version", lambda _path: "1.0.0.0")
@@ -97,11 +99,12 @@ def test_exact_authorization_phrase_is_required():
 
 @pytest.mark.parametrize(
     "missing",
-    ["authorization_reference", "target_ip", "gateway_ip", "interface", "duration_seconds"],
+    ["tool_provider", "authorization_reference", "target_ip", "gateway_ip", "interface", "duration_seconds"],
 )
 def test_unattended_authorization_requires_complete_scope(missing):
     values = {
         "mode_enabled": True,
+        "tool_provider": "alandau-windows",
         "authorization_reference": "LAB-1",
         "target_ip": "192.168.1.25",
         "gateway_ip": "192.168.1.1",
@@ -147,7 +150,11 @@ def test_scope_rejections(monkeypatch, target, message):
 
 def test_unsupported_os_npcap_privilege_and_interface_fail_safely(monkeypatch):
     _mock_tool_validation(monkeypatch)
-    monkeypatch.setattr(arp_preflight, "resolve_interface", lambda _name: (_ for _ in ()).throw(ValueError("invalid interface")))
+    monkeypatch.setattr(
+        arp_preflight,
+        "resolve_interface",
+        lambda _name, _platform: (_ for _ in ()).throw(ValueError("invalid interface")),
+    )
     with pytest.raises(arp_preflight.ARPPreflightError) as caught:
         arp_preflight.run_preflight(
             _request(),
@@ -157,20 +164,24 @@ def test_unsupported_os_npcap_privilege_and_interface_fail_safely(monkeypatch):
             neighbors={},
         )
     text = str(caught.value)
-    assert "only on Windows" in text
-    assert "administrative privileges" in text
-    assert "Npcap was not detected" in text
+    assert "not linux" in text
+    assert "root privileges" in text
+    assert "libpcap/libnet" in text
     assert "invalid interface" in text
 
 
 def test_missing_and_suspicious_executables_are_rejected(tmp_path):
     with pytest.raises(ValueError, match="does not exist"):
-        arp_preflight.validate_tool_path(r"C:\definitely-missing-lanrecon\arpspoof.exe")
+        arp_preflight.validate_tool_path(
+            str((tmp_path / "missing-arpspoof.exe").resolve()),
+            "alandau-windows",
+            "windows",
+        )
     suspicious = tmp_path / "Downloads" / "arpspoof.exe"
     suspicious.parent.mkdir()
     suspicious.write_bytes(b"MZ")
     with pytest.raises(ValueError, match="download"):
-        arp_preflight.validate_tool_path(str(suspicious.resolve()))
+        arp_preflight.validate_tool_path(str(suspicious.resolve()), "alandau-windows", "windows")
 
 
 def test_valid_preflight_records_mappings_and_never_requires_forwarding(monkeypatch):
@@ -181,9 +192,73 @@ def test_valid_preflight_records_mappings_and_never_requires_forwarding(monkeypa
     assert result.tool_sha256 == "a" * 64
 
 
+def test_linux_dsniff_preflight_requires_preconfigured_forwarding(monkeypatch):
+    request = _request(
+        tool_provider="dsniff-linux",
+        tool_path="/usr/sbin/arpspoof",
+        interface="eth0",
+    )
+    linux_interface = ARPInterface(
+        name="eth0",
+        tool_name="eth0",
+        ipv4_address="192.168.50.10",
+        netmask="255.255.255.0",
+        mac_address="00:11:22:33:44:55",
+    )
+    with pytest.raises(arp_preflight.ARPPreflightError, match="forwarding must already be enabled"):
+        _preflight(
+            monkeypatch,
+            request=request,
+            platform_name="linux",
+            selected_interface=linux_interface,
+            forwarding_enabled=False,
+        )
+    result = _preflight(
+        monkeypatch,
+        request=request,
+        platform_name="linux",
+        selected_interface=linux_interface,
+        forwarding_enabled=True,
+    )
+    assert result.platform_name == "linux"
+    assert result.request.tool_provider == "dsniff-linux"
+    assert result.forwarding_required is True
+    assert result.os_ip_forwarding_enabled is True
+    assert result.capture_backend == "libpcap/libnet"
+
+
+def test_linux_provider_builds_single_target_bidirectional_argv(monkeypatch):
+    request = _request(
+        tool_provider="dsniff-linux",
+        tool_path="/usr/sbin/arpspoof",
+        interface="eth0",
+    )
+    result = _preflight(
+        monkeypatch,
+        request=request,
+        platform_name="linux",
+        selected_interface=ARPInterface(
+            "eth0", "eth0", "192.168.50.10", "255.255.255.0", "00:11:22:33:44:55"
+        ),
+        forwarding_enabled=True,
+    )
+    assert build_arpspoof_argv(result) == [
+        str(Path(__file__)),
+        "-i",
+        "eth0",
+        "-c",
+        "own",
+        "-t",
+        "192.168.50.25",
+        "-r",
+        "192.168.50.1",
+    ]
+
+
 def _cli_args(tmp_path, **overrides):
     values = {
         "authorized_arp_assessment": True,
+        "arp_tool_provider": "alandau-windows",
         "arp_tool_path": r"C:\SecurityTools\arpspoof.exe",
         "arp_target": "192.168.50.25",
         "arp_gateway": "192.168.50.1",
@@ -301,6 +376,53 @@ def test_ctrl_c_path_requests_restoration(monkeypatch, tmp_path):
     assert created[0].signals
 
 
+def test_linux_process_uses_new_session_and_sigint_cleanup(tmp_path):
+    created = []
+    manager = ARPProcessManager(
+        tmp_path / "assessment.lock",
+        popen_factory=lambda argv, **kwargs: created.append(_FakeProcess(argv, **kwargs)) or created[-1],
+        platform_name="linux",
+    )
+    manager.start(["/usr/sbin/arpspoof", "-i", "eth0", "-t", "192.168.1.25", "-r", "192.168.1.1"])
+    result = manager.wait(0)
+    assert result.termination_reason == "duration_expired"
+    assert created[0].kwargs["start_new_session"] is True
+    assert created[0].signals == [signal.SIGINT]
+
+
+def test_linux_cleanup_output_is_reported_as_attempted_not_confirmed(monkeypatch):
+    request = _request(
+        tool_provider="dsniff-linux",
+        tool_path="/usr/sbin/arpspoof",
+        interface="eth0",
+    )
+    preflight = _preflight(
+        monkeypatch,
+        request=request,
+        platform_name="linux",
+        selected_interface=ARPInterface(
+            "eth0", "eth0", "192.168.50.10", "255.255.255.0", "00:11:22:33:44:55"
+        ),
+        forwarding_enabled=True,
+    )
+    result = evaluate_restoration(
+        preflight,
+        ProcessResult(
+            "duration_expired",
+            0,
+            stderr="Cleaning up and re-arping targets...\n",
+            graceful_stop_requested=True,
+        ),
+        neighbor_reader=lambda: {
+            preflight.request.target_ip: preflight.target_mac,
+            preflight.request.gateway_ip: preflight.gateway_mac,
+        },
+    )
+    assert result.status == "attempted"
+    assert result.tool_reported_unspoofing is True
+    assert "cannot independently prove" in result.detail
+
+
 def test_child_failure_is_not_reported_as_confirmed_restoration(monkeypatch):
     preflight = _preflight(monkeypatch)
     result = evaluate_restoration(
@@ -355,6 +477,79 @@ def test_restore_only_never_starts_spoofing_and_verifies_recorded_process(monkey
     )
     assert result.status == "attempted"
     assert signals == [(4242, 0)]
+
+
+def test_linux_restore_only_uses_sigint(monkeypatch, tmp_path):
+    from lanrecon_pro.active_assessment import arp_restoration
+
+    tool = tmp_path / "arpspoof"
+    tool.write_bytes(b"verified")
+    state = tmp_path / "state.json"
+    state.write_text(
+        json.dumps(
+            {
+                "schema_version": 2,
+                "feature": "authorized_arp_assessment",
+                "platform": "linux",
+                "tool_provider": "dsniff-linux",
+                "pid": 5151,
+                "tool_path": str(tool),
+                "tool_sha256": "hash",
+                "interface": "eth0",
+                "target_ip": "192.168.1.25",
+                "target_mac": "00:aa:bb:cc:dd:25",
+                "gateway_ip": "192.168.1.1",
+                "gateway_mac": "00:aa:bb:cc:dd:01",
+            }
+        )
+    )
+
+    class ExistingProcess:
+        def exe(self):
+            return str(tool)
+
+        def is_running(self):
+            return True
+
+        def wait(self, timeout):
+            return 0
+
+    signals = []
+    monkeypatch.setattr(arp_restoration, "sha256_file", lambda _path: "hash")
+    monkeypatch.setattr(arp_restoration.os, "kill", lambda pid, sig: signals.append((pid, sig)))
+    result = restore_only(state, process_factory=lambda _pid: ExistingProcess(), neighbor_reader=lambda: {})
+    assert result.status == "attempted"
+    assert signals == [(5151, signal.SIGINT)]
+
+
+def test_restore_only_rejects_platform_provider_mismatch_without_signaling(monkeypatch, tmp_path):
+    from lanrecon_pro.active_assessment import arp_restoration
+
+    state = tmp_path / "state.json"
+    state.write_text(
+        json.dumps(
+            {
+                "schema_version": 2,
+                "feature": "authorized_arp_assessment",
+                "platform": "linux",
+                "tool_provider": "alandau-windows",
+                "pid": 6161,
+                "tool_path": "/usr/sbin/arpspoof",
+                "tool_sha256": "hash",
+                "interface": "eth0",
+                "target_ip": "192.168.1.25",
+                "target_mac": "00:aa:bb:cc:dd:25",
+                "gateway_ip": "192.168.1.1",
+                "gateway_mac": "00:aa:bb:cc:dd:01",
+            }
+        )
+    )
+    signals = []
+    monkeypatch.setattr(arp_restoration.os, "kill", lambda pid, sig: signals.append((pid, sig)))
+    result = restore_only(state, process_factory=lambda _pid: pytest.fail("process lookup must not run"))
+    assert result.status == "failed"
+    assert "inconsistent" in result.detail
+    assert signals == []
 
 
 def test_adapter_arguments_cannot_inject_a_shell(monkeypatch):

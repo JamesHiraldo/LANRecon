@@ -50,9 +50,11 @@ class ARPProcessManager:
         *,
         popen_factory: Callable[..., Any] = subprocess.Popen,
         output_limit: int = 65_536,
+        platform_name: str | None = None,
     ) -> None:
         self.lock_path = Path(lock_path)
         self.popen_factory = popen_factory
+        self.platform_name = (platform_name or ("windows" if os.name == "nt" else "linux")).lower()
         self.process: Any | None = None
         self.argv: list[str] = []
         self.stdout_buffer = _BoundedTextBuffer(output_limit)
@@ -111,7 +113,8 @@ class ARPProcessManager:
             self._acquire_lock()
             self.__class__._active_manager = self
         self.argv = list(argv)
-        creation_flags = getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0) if os.name == "nt" else 0
+        is_windows = self.platform_name == "windows"
+        creation_flags = getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0) if is_windows else 0
         try:
             self.process = self.popen_factory(
                 self.argv,
@@ -124,6 +127,7 @@ class ARPProcessManager:
                 errors="replace",
                 bufsize=1,
                 creationflags=creation_flags,
+                start_new_session=not is_windows,
             )
             self.lock_path.write_text(str(self.process.pid), encoding="utf-8")
         except Exception:
@@ -205,7 +209,7 @@ class ARPProcessManager:
         )
 
     def stop(self, graceful_timeout: float = 12.0) -> None:
-        """Idempotently request the utility's corrective Ctrl+C shutdown path."""
+        """Idempotently request the utility's graceful corrective shutdown path."""
         with self._stop_lock:
             if self._stopped:
                 return
@@ -217,8 +221,8 @@ class ARPProcessManager:
             if process.poll() is None:
                 self.graceful_stop_requested = True
                 try:
-                    ctrl_c = getattr(signal, "CTRL_C_EVENT")
-                    process.send_signal(ctrl_c)
+                    graceful_signal = getattr(signal, "CTRL_C_EVENT") if self.platform_name == "windows" else signal.SIGINT
+                    process.send_signal(graceful_signal)
                     process.wait(timeout=graceful_timeout)
                 except (AttributeError, OSError, subprocess.TimeoutExpired):
                     self.forced_termination = True

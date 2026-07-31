@@ -1,6 +1,7 @@
 import argparse
 import ipaddress
 import json
+import platform
 import sys
 import time
 from pathlib import Path
@@ -477,16 +478,21 @@ def _parse_args() -> argparse.Namespace:
     public_ip.add_argument("--public-ip", dest="public_ip", action="store_true", help="Show the public IP (default; retained for compatibility).")
     public_ip.add_argument("--no-public-ip", dest="public_ip", action="store_false", help="Do not contact the public-IP lookup services.")
     parser.set_defaults(public_ip=True)
-    arp = parser.add_argument_group("Authorized ARP Interception Assessment (active, Windows-only)")
+    arp = parser.add_argument_group("Authorized ARP Interception Assessment (active, Windows/Linux)")
     arp.add_argument(
         "--authorized-arp-assessment",
         action="store_true",
         help="Deliberately enter the separately gated, single-target external ARP assessment workflow.",
     )
-    arp.add_argument("--arp-tool-path", metavar="PATH", help="Absolute path to an existing alandau/arpspoof executable; never downloaded by LANRecon.")
+    arp.add_argument("--arp-tool-provider", choices=["alandau-windows", "dsniff-linux"], help="Explicit external adapter; Linux never silently substitutes for the Windows utility.")
+    arp.add_argument("--arp-tool-path", metavar="PATH", help="Absolute path to an existing alandau or dsniff arpspoof executable; never downloaded by LANRecon.")
     arp.add_argument("--arp-target", metavar="TARGET_IP", help="Exactly one authorized private IPv4 target (no CIDR, hostname, or wildcard).")
     arp.add_argument("--arp-gateway", metavar="GATEWAY_IP", help="Exact private IPv4 gateway on the selected interface subnet.")
-    arp.add_argument("--arp-interface", metavar="INTERFACE", help="Exact Windows friendly interface name or Npcap NPF identifier.")
+    arp.add_argument(
+        "--arp-interface",
+        metavar="INTERFACE",
+        help="Exact Linux interface name, Windows friendly name, or Npcap NPF identifier.",
+    )
     arp.add_argument("--arp-duration", type=int, metavar="SECONDS", help="Mandatory finite assessment duration from 5 through 900 seconds.")
     arp.add_argument("--arp-authorization-reference", metavar="TEXT", help="Written-authorization ticket/reference (stored in the audit record).")
     arp.add_argument("--arp-acknowledge-disruption", action="store_true", help="Required unattended acknowledgement that connectivity may be interrupted.")
@@ -532,6 +538,7 @@ def _arp_option_used(args: argparse.Namespace) -> bool:
     return any(
         (
             args.authorized_arp_assessment,
+            args.arp_tool_provider,
             args.arp_tool_path,
             args.arp_target,
             args.arp_gateway,
@@ -551,6 +558,7 @@ def _collect_arp_request(args: argparse.Namespace, profile: NetworkProfile) -> "
     from .active_assessment.authorization import validate_unattended_authorization
 
     values = {
+        "tool_provider": args.arp_tool_provider or "",
         "tool_path": args.arp_tool_path or "",
         "target_ip": args.arp_target or "",
         "gateway_ip": args.arp_gateway or "",
@@ -559,8 +567,15 @@ def _collect_arp_request(args: argparse.Namespace, profile: NetworkProfile) -> "
     }
     duration = args.arp_duration
     if sys.stdin.isatty():
+        if not values["tool_provider"]:
+            default_provider = "dsniff-linux" if platform.system().lower() == "linux" else "alandau-windows"
+            values["tool_provider"] = Prompt.ask(
+                "Explicit external ARP tool provider",
+                choices=["alandau-windows", "dsniff-linux"],
+                default=default_provider,
+            )
         if not values["tool_path"]:
-            values["tool_path"] = Prompt.ask("Absolute path to the existing arpspoof.exe")
+            values["tool_path"] = Prompt.ask("Absolute path to the existing provider-specific arpspoof executable")
         if not values["target_ip"]:
             values["target_ip"] = Prompt.ask("Exactly one authorized target IPv4 address")
         if not values["gateway_ip"]:
@@ -568,7 +583,7 @@ def _collect_arp_request(args: argparse.Namespace, profile: NetworkProfile) -> "
             values["gateway_ip"] = Prompt.ask("Exact gateway IPv4 address", default=default_gateway)
         if not values["interface"]:
             default_interface = profile.interface if profile.interface != "unknown" else None
-            values["interface"] = Prompt.ask("Exact Windows interface", default=default_interface)
+            values["interface"] = Prompt.ask("Exact operating-system interface", default=default_interface)
         if duration is None:
             raw_duration = Prompt.ask("Finite duration in seconds (5-900)")
             try:
@@ -580,6 +595,7 @@ def _collect_arp_request(args: argparse.Namespace, profile: NetworkProfile) -> "
     else:
         validate_unattended_authorization(
             mode_enabled=args.authorized_arp_assessment,
+            tool_provider=values["tool_provider"],
             authorization_reference=values["authorization_reference"],
             target_ip=values["target_ip"],
             gateway_ip=values["gateway_ip"],
@@ -651,6 +667,7 @@ def _confirm_arp_authorization(args: argparse.Namespace, request: "ARPAssessment
         return
     validate_unattended_authorization(
         mode_enabled=args.authorized_arp_assessment,
+        tool_provider=request.tool_provider,
         authorization_reference=request.authorization_reference,
         target_ip=request.target_ip,
         gateway_ip=request.gateway_ip,
@@ -717,6 +734,8 @@ def _run_arp_restore_only(args: argparse.Namespace, profile: NetworkProfile) -> 
         ended_at=utc_now(),
         termination_reason="restore_only",
         restoration_status=result.status,
+        platform=str(state.get("platform", "")),
+        tool_provider=str(state.get("tool_provider", "")),
         tool_path=str(state.get("tool_path", "")),
         tool_sha256=str(state.get("tool_sha256", "")),
         pcap_saved=False,
@@ -826,6 +845,8 @@ def _run_authorized_arp_assessment(
         target_ip=request.target_ip,
         gateway_ip=request.gateway_ip,
         requested_duration_seconds=request.duration_seconds,
+        platform=preflight.platform_name,
+        tool_provider=request.tool_provider,
         tool_path=request.tool_path,
         tool_sha256=preflight.tool_sha256,
         pcap_saved=False,
@@ -877,7 +898,10 @@ def _run_authorized_arp_assessment(
             )
             _ACTIVE_PASSIVE_CAPTURE = passive_capture
 
-        manager = ARPProcessManager(Path(args.output_dir) / ".lanrecon_arp_assessment.lock")
+        manager = ARPProcessManager(
+            Path(args.output_dir) / ".lanrecon_arp_assessment.lock",
+            platform_name=preflight.platform_name,
+        )
         _ACTIVE_ARP_PROCESS = manager
         # Persist original mappings before launch; PID 0 denotes the pre-launch record.
         write_recovery_state(recovery_path, preflight, 0)
@@ -896,6 +920,7 @@ def _run_authorized_arp_assessment(
         console.print(
             Panel.fit(
                 f"[bold red]AUTHORIZED ACTIVE ARP ASSESSMENT RUNNING[/bold red]\n"
+                f"platform={preflight.platform_name}  provider={request.tool_provider}\n"
                 f"target={request.target_ip}  gateway={request.gateway_ip}  interface={preflight.interface.name}\n"
                 f"hard timeout={request.duration_seconds}s  PID={pid}\n"
                 "Press Ctrl+C for supervised cleanup.",
@@ -1009,6 +1034,7 @@ def _main() -> None:
                 (
                     args.authorized_arp_assessment,
                     args.arp_dry_run,
+                    args.arp_tool_provider,
                     args.arp_tool_path,
                     args.arp_target,
                     args.arp_gateway,

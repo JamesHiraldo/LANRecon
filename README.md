@@ -2,7 +2,7 @@
 
 LANRecon Pro is a defensive, authorized LAN asset-discovery, topology, and risk-mapping tool. It profiles the current network, builds a broadcast-domain ARP/MAC inventory, discovers private-network assets, categorizes Windows/Linux/macOS/smart devices, identifies reachable services and anonymous shares, enumerates local DNS names, and creates JSON, text, and optional interactive HTML reports.
 
-Version 0.6.0 automatically shows the current public IP (with `--no-public-ip` opt-out) and adds a separately gated, Windows-only **Authorized ARP Interception Assessment** adapter. The active adapter is single-target, time-bounded, disabled by default, and never downloads or installs its external utility.
+Version 0.7.0 supports Windows and Linux, automatically shows the current public IP (with `--no-public-ip` opt-out), and provides separately identified Windows and Linux providers for the gated **Authorized ARP Interception Assessment**. The active adapter is single-target, time-bounded, disabled by default, and never downloads or installs its external utility.
 
 > Use LANRecon only on networks you own or have explicit permission to assess. It does not exploit services, brute-force names or credentials, bypass authentication, or modify remote systems. Reachability and behavioral findings are indicators to validate, not proof of a vulnerability or compromise.
 
@@ -34,7 +34,7 @@ python -m pip install --upgrade pip
 pip install -e ".[dev]"
 ```
 
-On macOS/Linux, activate with `source .venv/bin/activate`.
+On Linux/macOS, use `python3 -m venv .venv` and activate with `source .venv/bin/activate`.
 
 ### Optional passive-capture support
 
@@ -94,16 +94,21 @@ lanrecon-pro --cidr 192.168.1.0/24 --no-nmap --ports 22,53,80,443,445,3389,5985,
 
 This is an **active man-in-the-middle assessment**, not passive monitoring. It may redirect the selected device's traffic through the LANRecon host, expose private communications, and interrupt connectivity. Use it only on a network you own, an isolated lab, or a penetration test with explicit written authorization covering the exact target, gateway, interface, capture method, and time window.
 
-LANRecon uses an external-tool adapter for [alandau/arpspoof](https://github.com/alandau/arpspoof). It does not include that project, copy its packet-construction code, silently substitute another tool, or download, compile, install, update, or automatically discover an executable. You must independently obtain and verify an existing Windows executable, then place it in a dedicated access-controlled tools directory; temporary, Downloads, attachment, UNC, symlink, and other suspicious locations are rejected.
+LANRecon has two explicit external-tool providers:
+
+- `alandau-windows` for the Windows [alandau/arpspoof](https://github.com/alandau/arpspoof) utility.
+- `dsniff-linux` for the distro-installed Linux [`dsniff` arpspoof](https://manpages.debian.org/unstable/dsniff/arpspoof.8.en.html) utility.
+
+LANRecon does not include either project, copy packet-construction code, silently substitute one provider for another, or download, compile, install, update, or automatically discover an executable. You must independently install or obtain the applicable utility, verify it, and provide its absolute path. Temporary, Downloads, attachment, UNC, and symlink locations are rejected; Linux additionally rejects a tool or parent directory writable by group or other users.
 
 The initial implementation supports exactly one private IPv4 target and one same-link gateway. It rejects CIDRs, wildcards, broadcast/network/multicast/loopback/link-local/public/off-link/local-host addresses, multiple victims, IPv6 spoofing, and VPN/tunnel interfaces. It provides no DNS spoofing, packet modification, content injection, credential extraction, session hijacking, TLS interception, certificate installation, proxy injection, or downgrade feature.
 
-Prerequisites:
+Shared prerequisites are an exact active interface with one IPv4 address, original target and gateway mappings already visible in the local neighbor cache, a written authorization reference, and a mandatory duration of 5-900 seconds.
 
-- Windows, a compatible PE executable, Npcap, and an elevated terminal;
-- the exact active interface with one IPv4 address;
-- the original target and gateway mappings already visible in the Windows neighbor cache;
-- a written authorization reference and a mandatory duration of 5–900 seconds.
+Provider prerequisites:
+
+- Windows: a compatible `alandau-windows` PE executable, Npcap, and an elevated terminal. That utility handles forwarding internally, so LANRecon does not enable Windows IP forwarding.
+- Linux: the distro's `dsniff` package, an absolute path such as `/usr/sbin/arpspoof`, libpcap/libnet, and root privileges. IPv4 forwarding must already be enabled under your approved change process; LANRecon checks `/proc/sys/net/ipv4/ip_forward` but never changes sysctl, firewall, routes, interfaces, DNS, or proxy state.
 
 Start with the mandatory-safe validation workflow. It performs all preflight checks and creates an audit record, but does not start the utility, send forged ARP, enable forwarding, or change routes, firewall, interfaces, DNS, or proxy settings:
 
@@ -113,11 +118,12 @@ lanrecon-pro --authorized-arp-assessment --arp-dry-run
 
 Interactive use prompts for the tool path, one target, gateway, interface, duration, and authorization reference. It then shows a prominent warning, requires five separate acknowledgements, and requires the exact phrase `I HAVE EXPLICIT AUTHORIZATION`. `yes`, `y`, flags, configuration, and environment values cannot bypass that interactive phrase.
 
-Unattended automation has no confirmation prompt, so every scope and acknowledgement must be explicit:
+Unattended automation has no confirmation prompt, so every scope, provider, and acknowledgement must be explicit. Windows example:
 
 ```powershell
 lanrecon-pro `
   --authorized-arp-assessment `
+  --arp-tool-provider alandau-windows `
   --arp-tool-path "C:\SecurityTools\arpspoof.exe" `
   --arp-target 192.168.1.25 `
   --arp-gateway 192.168.1.1 `
@@ -128,11 +134,27 @@ lanrecon-pro `
   --arp-acknowledge-sensitive-data
 ```
 
-LANRecon hashes and checks the executable without running it, resolves the friendly interface to an exact Npcap NPF identifier, records original mappings, uses a structured argument list with `shell=False`, captures only bounded child output, prevents duplicate launches, shows a countdown, and enforces the timeout. The referenced utility documents internal traffic forwarding, so this adapter never enables Windows IP forwarding or changes the host's network configuration.
+Linux example (run only in an approved lab or engagement after forwarding has been prepared separately):
 
-Ctrl+C, timeout, interface loss, capture failure, or child failure enters the same idempotent stop path. LANRecon first requests the utility's documented Ctrl+C corrective-ARP shutdown, then compares locally observable mappings. It reports restoration as `attempted` unless recovery can truly be confirmed; remote ARP cache state cannot generally be proven from the assessment host. When the corrective sequence is missing, the audit says `failed` and warns that manual remediation may be required.
+```bash
+sudo .venv/bin/lanrecon-pro \
+  --authorized-arp-assessment \
+  --arp-tool-provider dsniff-linux \
+  --arp-tool-path /usr/sbin/arpspoof \
+  --arp-target 192.168.1.25 \
+  --arp-gateway 192.168.1.1 \
+  --arp-interface eth0 \
+  --arp-duration 60 \
+  --arp-authorization-reference LAB-2026-001 \
+  --arp-acknowledge-disruption \
+  --arp-acknowledge-sensitive-data
+```
 
-Minimal protected recovery state is written to `reports/.lanrecon_arp_recovery.json` before launch and updated with the child PID. Recovery-only mode verifies the recorded PID, executable path, and hash before sending Ctrl+C. It never starts a spoofing process:
+LANRecon hashes and checks the executable without running it, validates PE or ELF architecture, resolves the exact platform interface, records original mappings, uses a structured argument list with `shell=False`, captures only bounded child output, prevents duplicate launches, shows a countdown, and enforces the timeout. The Linux provider uses dsniff's single-target bidirectional form with its conservative documented cleanup mode; it does not expose a free-form command surface.
+
+Ctrl+C, timeout, interface loss, capture failure, or child failure enters the same idempotent stop path. LANRecon requests the provider's graceful interrupt (`CTRL_C_EVENT` on Windows or `SIGINT` on Linux), waits for its documented corrective-ARP shutdown, then compares locally observable mappings. It reports restoration as `attempted` unless recovery can truly be confirmed; remote ARP cache state cannot generally be proven from the assessment host. When the corrective sequence is missing, the audit says `failed` and warns that manual remediation may be required.
+
+Minimal protected recovery state is written to `reports/.lanrecon_arp_recovery.json` before launch and updated with the child PID. Recovery-only mode verifies the recorded PID, executable path, hash, and recorded platform before sending the appropriate graceful interrupt. It never starts a spoofing process:
 
 ```powershell
 lanrecon-pro --arp-restore-only
@@ -239,20 +261,33 @@ lanrecon-pro --sniff-only --interface "Ethernet" --save-pcap reports\authorized-
 
 The CLI prints a warning, and LANRecon attempts owner-only permissions where supported. Protect the file as sensitive evidence and apply your organization's access and retention controls.
 
-## Windows launcher
+## Colored launchers
 
-Run the colored Windows 0.6.0 menu from the project folder:
+Run the colored Windows 0.7.0 menu from the project folder:
 
 ```powershell
 .\lanrecon.bat
 ```
 
-The launcher checks the project virtual environment, then the Windows `py -3` launcher, then `python`. Menu options cover guided/endpoint/subnet/device inspection, ARP/MAC mapping, advanced topology/shares, passive-only monitoring, interface listing, ARP-assessment dry run, the separately gated active run, and restoration-only recovery. No launcher choice supplies the authorization phrase or silently starts Nmap/arpspoof. Arguments also pass through directly:
+On Linux, run the matching Bash launcher:
+
+```bash
+chmod +x ./lanrecon.sh
+./lanrecon.sh
+```
+
+Both launchers prefer the project virtual environment and then locate a compatible system Python. Menu options cover guided/endpoint/subnet/device inspection, ARP/MAC mapping, advanced topology/shares, passive-only monitoring, interface listing, ARP-assessment dry run, the separately gated active run, and restoration-only recovery. No launcher choice supplies the provider, authorization phrase, or Nmap consent; the CLI prompts at the appropriate gate. Arguments also pass through directly:
 
 ```powershell
 .\lanrecon.bat --auto --scope subnet --no-nmap --graph
 .\lanrecon.bat --sniff-only --interface "Wi-Fi" --live-dashboard
 .\lanrecon.bat --version
+```
+
+```bash
+./lanrecon.sh --auto --scope subnet --no-nmap --graph
+./lanrecon.sh --sniff-only --interface eth0 --live-dashboard
+./lanrecon.sh --version
 ```
 
 ## Inventory and topology evidence
@@ -335,10 +370,11 @@ The separate ARP audit contains only the feature name, acknowledgement result, a
 --unsafe-store-payloads   Required acknowledgement for PCAP storage
 --authorized-arp-assessment
                            Enter the separate active ARP workflow
---arp-tool-path PATH      Existing verified alandau/arpspoof executable
+--arp-tool-provider NAME  alandau-windows or dsniff-linux
+--arp-tool-path PATH      Existing verified provider executable
 --arp-target IPV4         Exactly one authorized private target
 --arp-gateway IPV4        Exact same-link gateway
---arp-interface NAME      Exact Windows friendly/NPF interface
+--arp-interface NAME      Exact Linux, Windows friendly, or NPF interface
 --arp-duration SEC        Mandatory finite duration, 5-900
 --arp-authorization-reference TEXT
                            Written authorization ticket/reference
@@ -353,6 +389,7 @@ The separate ARP audit contains only the feature name, acknowledgement result, a
 - Scapy missing: install `.[capture]`; base commands and `--list-interfaces` still work.
 - Windows capture failure: verify Npcap, exact adapter name, and local capture permissions.
 - Linux/macOS permission denied: use an approved capture group/capability or privilege boundary; LANRecon will not alter it.
+- Linux ARP preflight failure: verify the explicit `dsniff-linux` provider, distro-managed executable path, libpcap/libnet, root privileges, exact interface, neighbor mappings, and forwarding prepared under your change policy.
 - Filter rejected: retry `arp or ip or ip6`, then verify local libpcap/Npcap syntax.
 - Few flows: expected on switched LANs; use an authorized mirror/SPAN/tap or endpoint sensor.
 - False positives: start with `balanced`/`quiet`, document management and DNS hosts, then validate against endpoint, authentication, DHCP, DNS, switch, and firewall logs.
@@ -371,6 +408,8 @@ lanrecon-pro --list-interfaces
 Also verify a clean base install without the capture extra: help and active commands must work, while `--live-sniff` must show the optional-dependency message.
 
 All automated ARP-adapter tests mock the utility and never emit forged packets. Any future real isolated-lab integration test must use `@pytest.mark.authorized_network_lab` and remains excluded from normal automated test commands.
+
+The public CI matrix runs the mocked/unit suite and wheel build on current Ubuntu and Windows runners with Python 3.10 and 3.12. It never enables forwarding or performs an authorized-network-lab test.
 
 ## License
 

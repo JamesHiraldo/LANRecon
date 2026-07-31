@@ -52,6 +52,7 @@ class AssessmentLifecycle:
 
 @dataclass(slots=True)
 class ARPAssessmentRequest:
+    tool_provider: str
     tool_path: str
     target_ip: str
     gateway_ip: str
@@ -89,13 +90,17 @@ class ARPPreflightResult:
     tool_version: str
     tool_architecture: str
     process_architecture: str
-    npcap_available: bool
+    platform_name: str
+    capture_backend: str
+    capture_driver_available: bool
     os_ip_forwarding_enabled: bool | None
     forwarding_required: bool = False
     warnings: list[str] = field(default_factory=list)
 
     def safe_dict(self) -> dict[str, Any]:
         return {
+            "platform": self.platform_name,
+            "tool_provider": self.request.tool_provider,
             "tool_path": self.request.tool_path,
             "tool_sha256": self.tool_sha256,
             "tool_version": self.tool_version,
@@ -120,14 +125,15 @@ class ARPPreflightResult:
                 "credential_extraction": False,
             },
             "restoration_plan": (
-                "Send Ctrl+C to the supervised utility, wait for its documented corrective ARP sequence, "
+                "Send the platform's graceful interrupt to the supervised utility, wait for its documented corrective ARP sequence, "
                 "then compare the local neighbor cache with the recorded mappings. Remote cache recovery cannot be guaranteed."
             ),
             "authorization_reference": self.request.authorization_reference,
             "expected_process_behavior": (
                 "One foreground child process, structured argv, no shell, hard timeout, no background persistence."
             ),
-            "npcap_available": self.npcap_available,
+            "capture_backend": self.capture_backend,
+            "capture_driver_available": self.capture_driver_available,
             "os_ip_forwarding_enabled": self.os_ip_forwarding_enabled,
             "forwarding_required": self.forwarding_required,
             "warnings": list(self.warnings),
@@ -166,6 +172,8 @@ class ARPAssessmentAudit:
     ended_at: str = ""
     termination_reason: str = "not_started"
     restoration_status: str = "not_required"
+    platform: str = ""
+    tool_provider: str = ""
     tool_path: str = ""
     tool_sha256: str = ""
     pcap_saved: bool = False

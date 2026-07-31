@@ -43,6 +43,7 @@ def exact_phrase_confirmed(value: str) -> bool:
 def validate_unattended_authorization(
     *,
     mode_enabled: bool,
+    tool_provider: str,
     authorization_reference: str,
     target_ip: str,
     gateway_ip: str,
@@ -54,6 +55,8 @@ def validate_unattended_authorization(
     missing: list[str] = []
     if not mode_enabled:
         missing.append("--authorized-arp-assessment")
+    if not tool_provider:
+        missing.append("--arp-tool-provider")
     for value, flag in (
         (authorization_reference, "--arp-authorization-reference"),
         (target_ip, "--arp-target"),
@@ -70,6 +73,8 @@ def validate_unattended_authorization(
         missing.append("--arp-acknowledge-sensitive-data")
     if missing:
         raise ValueError("unattended authorization requires: " + ", ".join(missing))
+    if tool_provider not in {"alandau-windows", "dsniff-linux"}:
+        raise ValueError("--arp-tool-provider must be alandau-windows or dsniff-linux")
     validate_authorization_reference(authorization_reference)
 
 

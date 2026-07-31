@@ -1,7 +1,7 @@
 @echo off
 setlocal EnableExtensions
 
-set "LANRECON_VERSION=0.6.0"
+set "LANRECON_VERSION=0.7.0"
 set "LANRECON_ROOT=%~dp0"
 set "LANRECON_PYTHON="
 set "LANRECON_PYTHON_ARGS="
@@ -60,7 +60,7 @@ echo      Active MITM planning workflow; requires exact authorization confirmati
 echo      It never downloads or starts arpspoof in this dry-run option.
 echo.
 echo  [10] Authorized ARP assessment - active, bounded run
-echo       Windows only. Prompts for one target, gateway, interface, duration,
+echo       Uses the explicit Windows provider. Prompts for one target, gateway, interface, duration,
 echo       authorization reference, five acknowledgements, and the exact phrase.
 echo.
 echo  [11] ARP restoration-only recovery

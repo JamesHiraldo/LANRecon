@@ -30,8 +30,10 @@ def write_recovery_state(path: str | Path, preflight: ARPPreflightResult, pid: i
     destination = Path(path)
     destination.parent.mkdir(parents=True, exist_ok=True)
     state = {
-        "schema_version": 1,
+        "schema_version": 2,
         "feature": "authorized_arp_assessment",
+        "platform": preflight.platform_name,
+        "tool_provider": preflight.request.tool_provider,
         "pid": int(pid),
         "tool_path": preflight.request.tool_path,
         "tool_sha256": preflight.tool_sha256,
@@ -75,6 +77,12 @@ def load_recovery_state(path: str | Path) -> dict[str, Any]:
     }
     if data.get("feature") != "authorized_arp_assessment" or not required.issubset(data):
         raise ValueError("ARP recovery state is incomplete or has an unexpected schema")
+    try:
+        schema_version = int(data.get("schema_version", 1))
+    except (TypeError, ValueError) as exc:
+        raise ValueError("ARP recovery state has an invalid schema version") from exc
+    if schema_version >= 2 and not {"platform", "tool_provider"}.issubset(data):
+        raise ValueError("ARP recovery state is missing its platform/provider identity")
     return data
 
 
@@ -89,7 +97,10 @@ def evaluate_restoration(
     neighbor_reader: Callable[[], Mapping[str, str]] = neighbor_table,
 ) -> RestorationResult:
     combined = (process_result.stdout + "\n" + process_result.stderr).casefold()
-    tool_reported = "unspoofing" in combined and "done" in combined
+    if preflight.request.tool_provider == "dsniff-linux":
+        tool_reported = "cleaning up and re-arping targets" in combined and process_result.return_code == 0
+    else:
+        tool_reported = "unspoofing" in combined and "done" in combined
     try:
         snapshot = neighbor_reader()
     except Exception:
@@ -100,7 +111,7 @@ def evaluate_restoration(
         return RestorationResult(
             status="attempted",
             detail=(
-                "The utility reported its corrective ARP shutdown sequence. The local cache was checked, "
+                f"The {preflight.request.tool_provider} utility reported its corrective ARP shutdown sequence. The local cache was checked, "
                 "but LANRecon cannot independently prove both remote caches were restored. Monitor connectivity "
                 "and perform manual remediation if needed."
             ),
@@ -130,6 +141,11 @@ def restore_only(
     """Request cleanup from a still-running recorded utility; never starts spoofing."""
     state = load_recovery_state(path)
     try:
+        platform_name = str(state.get("platform", "windows")).lower()
+        tool_provider = str(state.get("tool_provider", "alandau-windows"))
+        expected_provider = {"windows": "alandau-windows", "linux": "dsniff-linux"}.get(platform_name)
+        if expected_provider is None or tool_provider != expected_provider:
+            raise ValueError("recorded ARP platform/provider identity is unsupported or inconsistent; no signal was sent")
         process = process_factory(int(state["pid"]))
         running_path = Path(process.exe()).resolve()
         recorded_path = Path(str(state["tool_path"])).resolve()
@@ -139,16 +155,16 @@ def restore_only(
             raise ValueError("running executable hash differs from recovery state; no signal was sent")
         if not process.is_running():
             raise ValueError("the recorded ARP utility process is no longer running")
-        ctrl_c = getattr(signal, "CTRL_C_EVENT", None)
-        if ctrl_c is None:
-            raise ValueError("Windows Ctrl+C process-group signaling is unavailable")
-        os.kill(int(state["pid"]), ctrl_c)
+        graceful_signal = getattr(signal, "CTRL_C_EVENT", None) if platform_name == "windows" else signal.SIGINT
+        if graceful_signal is None:
+            raise ValueError("the recorded platform's graceful process signaling is unavailable")
+        os.kill(int(state["pid"]), graceful_signal)
         try:
             process.wait(timeout=12)
         except psutil.TimeoutExpired:
             return RestorationResult(
                 "failed",
-                "The recorded utility did not exit after Ctrl+C. No spoofing process was started; manual remediation is required.",
+                "The recorded utility did not exit after the graceful interrupt. No spoofing process was started; manual remediation is required.",
             )
     except (OSError, psutil.Error, ValueError) as exc:
         return RestorationResult(
@@ -160,7 +176,7 @@ def restore_only(
     gateway_observed = _mapping_matches(snapshot, state["gateway_ip"], state["gateway_mac"])
     return RestorationResult(
         "attempted",
-        "Ctrl+C was delivered to the verified recorded utility. Remote cache restoration cannot be independently confirmed.",
+        "A graceful cleanup signal was delivered to the verified recorded utility. Remote cache restoration cannot be independently confirmed.",
         target_mapping_observed=target_observed,
         gateway_mapping_observed=gateway_observed,
         tool_reported_unspoofing=False,
