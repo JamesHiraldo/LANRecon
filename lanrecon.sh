@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -u
 
-LANRECON_VERSION="0.7.0"
+LANRECON_VERSION="0.7.1"
 LANRECON_ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 LANRECON_PYTHON=""
 
@@ -29,7 +29,7 @@ find_python() {
 
 run_lanrecon() {
   printf '\n%b[LANRecon Pro v%s]%b\n' "${GREEN}" "${LANRECON_VERSION}" "${RESET}"
-  "${LANRECON_PYTHON}" -m lanrecon_pro "$@"
+  "${LANRECON_PYTHON}" -m lanrecon_pro --output-dir "${LANRECON_ROOT}/reports" "$@"
 }
 
 inspect_device() {

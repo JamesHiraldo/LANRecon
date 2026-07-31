@@ -15,6 +15,7 @@ def test_windows_launcher_matches_package_version_and_preserves_nmap_consent():
     assert "--authorized-arp-assessment" in launcher
     assert "--arp-restore-only" in launcher
     assert "I HAVE EXPLICIT AUTHORIZATION" not in launcher
+    assert '-m lanrecon_pro --output-dir "%LANRECON_ROOT%reports" %*' in launcher
 
 
 def test_windows_launcher_checks_runtime_health_before_selection():

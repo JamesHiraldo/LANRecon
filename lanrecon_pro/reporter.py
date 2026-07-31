@@ -6,17 +6,44 @@ from pathlib import Path
 from .models import ScanReport
 
 
+class ReportOutputError(RuntimeError):
+    """Raised when a report destination cannot be created or written."""
+
+
+def _output_error(path: Path, exc: OSError | ValueError) -> ReportOutputError:
+    try:
+        destination = path.resolve(strict=False)
+    except (OSError, RuntimeError):
+        destination = path.absolute()
+    return ReportOutputError(
+        f"Could not write LANRecon reports to '{destination}': {exc}. "
+        "Choose a writable directory with --output-dir PATH."
+    )
+
+
 def ensure_reports_dir(output_dir: str = "reports") -> Path:
-    p = Path(output_dir)
-    p.mkdir(parents=True, exist_ok=True)
-    return p
+    path = Path(output_dir).expanduser()
+    try:
+        path.mkdir(parents=True, exist_ok=True)
+        if not path.is_dir():
+            raise NotADirectoryError(f"the report destination is not a directory: {path}")
+    except (OSError, ValueError) as exc:
+        raise _output_error(path, exc) from exc
+    return path
+
+
+def _write_text(path: Path, content: str) -> None:
+    try:
+        path.write_text(content, encoding="utf-8")
+    except (OSError, ValueError) as exc:
+        raise _output_error(path.parent, exc) from exc
 
 
 def save_json(report: ScanReport, output_dir: str = "reports") -> str:
     d = ensure_reports_dir(output_dir)
     ts = datetime.now().strftime("%Y%m%d_%H%M%S")
     path = d / f"lanrecon_report_{ts}.json"
-    path.write_text(json.dumps(report.to_dict(), indent=2), encoding="utf-8")
+    _write_text(path, json.dumps(report.to_dict(), indent=2))
     return str(path)
 
 
@@ -156,7 +183,7 @@ def save_text(report: ScanReport, output_dir: str = "reports") -> str:
                 lines.append(f"      Confidence: {r.confidence}")
                 lines.append(f"      Fix: {r.recommendation}")
         lines.append("")
-    path.write_text("\n".join(lines), encoding="utf-8")
+    _write_text(path, "\n".join(lines))
     return str(path)
 
 
@@ -271,5 +298,8 @@ def save_graph(report: ScanReport, output_dir: str = "reports") -> str:
         net = Network(height="850px", width="100%", notebook=False, directed=False)
     net.from_nx(g)
     net.show_buttons(filter_=["physics"])
-    net.write_html(str(path))
+    try:
+        net.write_html(str(path))
+    except OSError as exc:
+        raise _output_error(d, exc) from exc
     return str(path)

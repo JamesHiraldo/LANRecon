@@ -2,6 +2,8 @@ import threading
 import time
 from pathlib import Path
 
+import pytest
+
 from lanrecon_pro.models import NetworkProfile, ScanReport
 from lanrecon_pro.passive.analyzer import PassiveAnalyzer
 from lanrecon_pro.passive.capture import PassiveCapture, resolve_interface
@@ -16,7 +18,7 @@ from lanrecon_pro.passive.models import (
     PassiveReport,
     PassiveSettings,
 )
-from lanrecon_pro.reporter import save_graph, save_json, save_text
+from lanrecon_pro.reporter import ReportOutputError, ensure_reports_dir, save_graph, save_json, save_text
 
 
 class FakeSniffer:
@@ -136,6 +138,13 @@ def test_reports_never_serialize_transient_credentials(tmp_path):
     assert "never-write-this-secret" not in serialized
     assert "credential value not retained" in serialized
     assert "payload_sample" not in serialized
+
+
+def test_report_destination_collision_has_actionable_error(tmp_path):
+    blocked = tmp_path / "reports"
+    blocked.write_text("not a directory", encoding="utf-8")
+    with pytest.raises(ReportOutputError, match=r"--output-dir PATH"):
+        ensure_reports_dir(str(blocked))
 
 
 def test_interface_resolution_rejects_ambiguity_and_accepts_exact_name():

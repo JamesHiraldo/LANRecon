@@ -19,5 +19,8 @@ def test_linux_launcher_matches_package_version_and_preserves_nmap_consent():
 
 def test_linux_launcher_forwards_arguments_without_shell_reassembly():
     launcher = (Path(__file__).parents[1] / "lanrecon.sh").read_text(encoding="utf-8")
-    assert '"${LANRECON_PYTHON}" -m lanrecon_pro "$@"' in launcher
+    assert (
+        '"${LANRECON_PYTHON}" -m lanrecon_pro '
+        '--output-dir "${LANRECON_ROOT}/reports" "$@"'
+    ) in launcher
     assert "eval " not in launcher

@@ -2,7 +2,7 @@
 
 LANRecon Pro is a defensive, authorized LAN asset-discovery, topology, and risk-mapping tool. It profiles the current network, builds a broadcast-domain ARP/MAC inventory, discovers private-network assets, categorizes Windows/Linux/macOS/smart devices, identifies reachable services and anonymous shares, enumerates local DNS names, and creates JSON, text, and optional interactive HTML reports.
 
-Version 0.7.0 supports Windows and Linux, automatically shows the current public IP (with `--no-public-ip` opt-out), and provides separately identified Windows and Linux providers for the gated **Authorized ARP Interception Assessment**. The active adapter is single-target, time-bounded, disabled by default, and never downloads or installs its external utility.
+Version 0.7.1 supports Windows and Linux, automatically shows the current public IP (with `--no-public-ip` opt-out), and provides separately identified Windows and Linux providers for the gated **Authorized ARP Interception Assessment**. The active adapter is single-target, time-bounded, disabled by default, and never downloads or installs its external utility.
 
 > Use LANRecon only on networks you own or have explicit permission to assess. It does not exploit services, brute-force names or credentials, bypass authentication, or modify remote systems. Reachability and behavioral findings are indicators to validate, not proof of a vulnerability or compromise.
 
@@ -263,7 +263,7 @@ The CLI prints a warning, and LANRecon attempts owner-only permissions where sup
 
 ## Colored launchers
 
-Run the colored Windows 0.7.0 menu from the project folder:
+Run the colored Windows 0.7.1 menu from the project folder:
 
 ```powershell
 .\lanrecon.bat
@@ -276,7 +276,7 @@ chmod +x ./lanrecon.sh
 ./lanrecon.sh
 ```
 
-Both launchers prefer the project virtual environment and then locate a compatible system Python. Menu options cover guided/endpoint/subnet/device inspection, ARP/MAC mapping, advanced topology/shares, passive-only monitoring, interface listing, ARP-assessment dry run, the separately gated active run, and restoration-only recovery. No launcher choice supplies the provider, authorization phrase, or Nmap consent; the CLI prompts at the appropriate gate. Arguments also pass through directly:
+Both launchers prefer the project virtual environment and then locate a compatible system Python. They save to the project's absolute `reports/` directory even when started from another working directory; an explicit later `--output-dir PATH` overrides that default. Menu options cover guided/endpoint/subnet/device inspection, ARP/MAC mapping, advanced topology/shares, passive-only monitoring, interface listing, ARP-assessment dry run, the separately gated active run, and restoration-only recovery. No launcher choice supplies the provider, authorization phrase, or Nmap consent; the CLI prompts at the appropriate gate. Arguments also pass through directly:
 
 ```powershell
 .\lanrecon.bat --auto --scope subnet --no-nmap --graph
@@ -394,6 +394,7 @@ The separate ARP audit contains only the feature name, acknowledgement result, a
 - Few flows: expected on switched LANs; use an authorized mirror/SPAN/tap or endpoint sensor.
 - False positives: start with `balanced`/`quiet`, document management and DNS hosts, then validate against endpoint, authentication, DHCP, DNS, switch, and firewall logs.
 - Queue drops: narrow the BPF filter, cautiously increase the bounded queue, or add workers up to the cap.
+- Report output failure: the project launchers use the absolute project `reports/` directory. For direct CLI use, select a writable location with `--output-dir PATH`; LANRecon reports the resolved failing path without a Python traceback.
 
 ## Development checks
 

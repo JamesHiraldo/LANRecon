@@ -39,7 +39,7 @@ from .passive.config import PassiveConfigurationError, load_passive_settings
 from .passive.correlator import correlate_assets, passive_topology_links
 from .passive.dashboard import wait_with_dashboard
 from .passive.models import CaptureInterface, PassiveReport
-from .reporter import save_graph, save_json, save_text
+from .reporter import ReportOutputError, save_graph, save_json, save_text
 from .risks import assess_network_risks, assess_port_risks, assess_share_risks, deduplicate_risks
 from .scanner import COMMON_PORTS, socket_scan_many
 from .topology import build_topology, neighbor_table
@@ -1425,6 +1425,9 @@ def main() -> None:
         _main()
     except KeyboardInterrupt:
         console.print("\n[yellow]LANRecon stopped at operator request.[/yellow]")
+    except ReportOutputError as exc:
+        console.print(f"\n[bold red]Report output failed:[/bold red] {exc}")
+        raise SystemExit(2) from None
     finally:
         if _ACTIVE_ARP_PROCESS is not None:
             try:

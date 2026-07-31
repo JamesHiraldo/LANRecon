@@ -1,7 +1,7 @@
 @echo off
 setlocal EnableExtensions
 
-set "LANRECON_VERSION=0.7.0"
+set "LANRECON_VERSION=0.7.1"
 set "LANRECON_ROOT=%~dp0"
 set "LANRECON_PYTHON="
 set "LANRECON_PYTHON_ARGS="
@@ -132,7 +132,7 @@ echo.
 echo [LANRecon Pro v%LANRECON_VERSION%]
 echo Runtime: %LANRECON_PYTHON% %LANRECON_PYTHON_ARGS%
 echo.
-"%LANRECON_PYTHON%" %LANRECON_PYTHON_ARGS% -m lanrecon_pro %*
+"%LANRECON_PYTHON%" %LANRECON_PYTHON_ARGS% -m lanrecon_pro --output-dir "%LANRECON_ROOT%reports" %*
 set "LANRECON_EXIT=%ERRORLEVEL%"
 if not "%LANRECON_EXIT%"=="0" color 0C
 exit /b %LANRECON_EXIT%
