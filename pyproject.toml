@@ -1,14 +1,14 @@
 [build-system]
-requires = ["setuptools>=69", "wheel"]
+requires = ["setuptools>=77", "wheel"]
 build-backend = "setuptools.build_meta"
 
 [project]
 name = "lanrecon-pro"
-version = "0.4.0"
-description = "Consent-gated LAN ARP inventory, OS fingerprinting, routing topology, share discovery, and defensive risk mapping."
+version = "0.6.0"
+description = "Consent-gated LAN discovery, topology, passive monitoring, and bounded authorized ARP-control validation."
 readme = "README.md"
 requires-python = ">=3.10"
-license = { text = "MIT" }
+license = "MIT"
 authors = [{ name = "LANRecon Pro" }]
 keywords = [
   "network", "lan", "asset-discovery", "security", "reconnaissance",
@@ -19,7 +19,6 @@ classifiers = [
   "Environment :: Console",
   "Intended Audience :: Information Technology",
   "Intended Audience :: System Administrators",
-  "License :: OSI Approved :: MIT License",
   "Operating System :: OS Independent",
   "Programming Language :: Python :: 3",
   "Programming Language :: Python :: 3.10",
@@ -34,10 +33,14 @@ dependencies = [
   "psutil>=5.9.8",
   "networkx>=3.2.1",
   "pyvis>=0.3.2",
-  "python-nmap>=0.7.1"
+  "python-nmap>=0.7.1",
+  "tomli>=2.0.1; python_version < '3.11'"
 ]
 
 [project.optional-dependencies]
+capture = [
+  "scapy>=2.6.0"
+]
 dev = [
   "build>=1.2.1",
   "twine>=5.0.0",
@@ -59,3 +62,8 @@ include = ["lanrecon_pro*"]
 
 [tool.setuptools]
 include-package-data = true
+
+[tool.pytest.ini_options]
+markers = [
+  "authorized_network_lab: real isolated-lab ARP integration test; disabled from normal automated tests"
+]

@@ -1,4 +1,5 @@
 import ipaddress
+import inspect
 
 import pytest
 
@@ -7,6 +8,7 @@ from lanrecon_pro.cli import build_hosts, parse_ports
 from lanrecon_pro.fingerprint import infer_os_family
 from lanrecon_pro.models import HostResult, NetworkProfile, RouteHop
 from lanrecon_pro.nmaper import _parse_nfs_shares, _parse_smb_shares
+from lanrecon_pro.netinfo import _public_ip, build_profile
 from lanrecon_pro.risks import assess_port_risks, assess_share_risks, deduplicate_risks
 from lanrecon_pro.topology import build_topology
 
@@ -112,3 +114,18 @@ def test_traceroute_hops_become_observed_topology_links():
     host = HostResult("10.10.10.5", route_hops=[RouteHop(1, "192.168.1.1", rtt_ms="1.2"), RouteHop(2, "10.10.10.5", rtt_ms="3.4")])
     links = build_topology(profile, [host], {})
     assert any(link.relationship == "observed traceroute hop" and link.confidence == "high" for link in links)
+
+
+def test_public_ip_is_automatic_but_can_be_disabled(monkeypatch):
+    class Response:
+        ok = True
+        text = "203.0.113.20"
+
+    calls = []
+    monkeypatch.setattr("lanrecon_pro.netinfo.requests.get", lambda url, **kwargs: calls.append((url, kwargs)) or Response())
+    # Documentation prefixes are considered private by current ipaddress data,
+    # so use an ordinary public resolver address for the validation check.
+    Response.text = "8.8.8.8"
+    assert _public_ip() == "8.8.8.8"
+    assert calls[0][1]["allow_redirects"] is False
+    assert inspect.signature(build_profile).parameters["include_public_ip"].default is True

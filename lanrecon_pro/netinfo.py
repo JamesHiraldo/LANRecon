@@ -134,12 +134,19 @@ def _ipv4_routes() -> List[dict]:
 def _public_ip() -> str:
     for url in ["https://api.ipify.org", "https://ifconfig.me/ip"]:
         try:
-            r = requests.get(url, timeout=4)
-            if r.ok and r.text.strip():
-                return r.text.strip()
+            r = requests.get(
+                url,
+                timeout=4,
+                allow_redirects=False,
+                headers={"User-Agent": "LANRecon-Pro/public-ip-profile"},
+            )
+            value = r.text.strip()[:64]
+            address = ipaddress.ip_address(value)
+            if r.ok and not (address.is_private or address.is_loopback or address.is_link_local):
+                return str(address)
         except Exception:
             pass
-    return "unknown"
+    return "unknown (lookup unavailable)"
 
 
 def _mac_for_interface(interface: str) -> str:
@@ -150,7 +157,7 @@ def _mac_for_interface(interface: str) -> str:
     return "unknown"
 
 
-def build_profile(cidr_override: Optional[str] = None, include_public_ip: bool = False) -> NetworkProfile:
+def build_profile(cidr_override: Optional[str] = None, include_public_ip: bool = True) -> NetworkProfile:
     gateway, iface_hint = _default_gateway()
     interface = iface_hint if iface_hint in psutil.net_if_addrs() else "unknown"
     local_ip = "unknown"
@@ -221,6 +228,6 @@ def build_profile(cidr_override: Optional[str] = None, include_public_ip: bool =
         dns_search_domains=_dns_search_domains(),
         routes=_ipv4_routes(),
         mac_address=_mac_for_interface(interface),
-        public_ip=_public_ip() if include_public_ip else "not requested",
+        public_ip=_public_ip() if include_public_ip else "not requested (--no-public-ip)",
         os_hint=f"{platform.system()} {platform.release()}",
     )

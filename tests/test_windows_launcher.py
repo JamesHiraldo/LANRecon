@@ -9,6 +9,12 @@ def test_windows_launcher_matches_package_version_and_preserves_nmap_consent():
     assert "--os-detect --trace-routes --share-enum" in launcher
     assert "--use-nmap" not in launcher
     assert "LANRecon will ask for Nmap permission" in launcher
+    assert "--sniff-only --live-dashboard --graph" in launcher
+    assert "--list-interfaces" in launcher
+    assert "--authorized-arp-assessment --arp-dry-run" in launcher
+    assert "--authorized-arp-assessment" in launcher
+    assert "--arp-restore-only" in launcher
+    assert "I HAVE EXPLICIT AUTHORIZATION" not in launcher
 
 
 def test_windows_launcher_checks_runtime_health_before_selection():
