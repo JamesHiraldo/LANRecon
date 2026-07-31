@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -u
 
-LANRECON_VERSION="0.7.1"
+LANRECON_VERSION="0.8.0"
 LANRECON_ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 LANRECON_PYTHON=""
 

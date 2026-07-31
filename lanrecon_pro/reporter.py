@@ -142,9 +142,13 @@ def save_text(report: ScanReport, output_dir: str = "reports") -> str:
         lines.append("Network-wide topology and segmentation indicators")
         for risk in report.network_risks:
             lines.append(f"  [{risk.severity.upper()}] {risk.finding}")
+            if risk.cve_ids:
+                lines.append(f"    CVE candidates: {', '.join(risk.cve_ids)}")
             lines.append(f"    Evidence: {risk.evidence}")
             lines.append(f"    Confidence: {risk.confidence}")
             lines.append(f"    Fix: {risk.recommendation}")
+            for reference in risk.references:
+                lines.append(f"    Reference: {reference}")
     lines.append("")
     lines.append("Local DNS inventory")
     for record in report.dns_records:
@@ -179,9 +183,13 @@ def save_text(report: ScanReport, output_dir: str = "reports") -> str:
             lines.append("  Risks:")
             for r in h.risks:
                 lines.append(f"    [{r.severity.upper()}] {r.category}: {r.finding}")
+                if r.cve_ids:
+                    lines.append(f"      CVE candidates: {', '.join(r.cve_ids)}")
                 lines.append(f"      Evidence: {r.evidence}")
                 lines.append(f"      Confidence: {r.confidence}")
                 lines.append(f"      Fix: {r.recommendation}")
+                for reference in r.references:
+                    lines.append(f"      Reference: {reference}")
         lines.append("")
     _write_text(path, "\n".join(lines))
     return str(path)

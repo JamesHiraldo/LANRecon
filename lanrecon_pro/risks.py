@@ -147,4 +147,141 @@ def assess_network_risks(hosts: List[HostResult], profile: NetworkProfile, links
             recommendation="Segment file servers, restrict SMB/NFS at host and network firewalls, and review share ACLs regularly.",
             confidence="high",
         ))
+    anonymous_write = [
+        f"{host.ip}:{share.protocol}:{share.name}"
+        for host in hosts
+        for share in host.shares
+        if "WRITE" in share.anonymous_access.upper()
+    ]
+    if anonymous_write:
+        findings.append(RiskFinding(
+            severity="critical",
+            category="Network File-Sharing Surface",
+            finding="Anonymous write access is reachable on one or more file shares.",
+            evidence="; ".join(anonymous_write[:12]),
+            recommendation=(
+                "Remove anonymous write access immediately, review recently written content, require authenticated "
+                "least-privilege access, and restrict the service to approved client networks."
+            ),
+            confidence="high",
+        ))
+
+    cleartext_ports = {21: "FTP", 23: "Telnet", 110: "POP3", 143: "IMAP", 389: "LDAP", 1883: "MQTT"}
+    cleartext = [
+        f"{host.ip}:{port}/{cleartext_ports[port]}"
+        for host in hosts
+        for port in cleartext_ports
+        if port in host.open_ports
+    ]
+    if cleartext:
+        findings.append(RiskFinding(
+            severity="high" if any(":23/" in item for item in cleartext) else "medium",
+            category="Network Protocol Hygiene",
+            finding="Legacy or potentially cleartext application protocols are reachable across the assessed LAN.",
+            evidence="; ".join(cleartext[:16]),
+            recommendation=(
+                "Disable unused legacy protocols, require encrypted replacements or STARTTLS with enforced policy, "
+                "and restrict remaining listeners to explicitly approved clients."
+            ),
+            confidence="high",
+        ))
+
+    data_ports = {
+        2375: "Docker API",
+        3306: "MySQL",
+        5432: "PostgreSQL",
+        6379: "Redis",
+        9200: "Elasticsearch",
+        11211: "Memcached",
+        27017: "MongoDB",
+    }
+    data_services = [
+        f"{host.ip}:{port}/{data_ports[port]}"
+        for host in hosts
+        for port in data_ports
+        if port in host.open_ports and host.ip != profile.local_ip
+    ]
+    if data_services:
+        findings.append(RiskFinding(
+            severity="critical" if any(":2375/" in item for item in data_services) else "high",
+            category="East-West Data-Service Exposure",
+            finding="Database, cache, search, or container-control services are laterally reachable.",
+            evidence="; ".join(data_services[:16]),
+            recommendation=(
+                "Place data/control services on application or management segments, restrict source addresses, "
+                "and require service authentication and TLS."
+            ),
+            confidence="high",
+        ))
+
+    gateway = next((host for host in hosts if host.ip == profile.gateway), None)
+    gateway_admin_ports = {22, 23, 80, 443, 8080, 8443}
+    if gateway is not None:
+        reachable = sorted(gateway_admin_ports.intersection(gateway.open_ports))
+        if reachable:
+            findings.append(RiskFinding(
+                severity="high" if 23 in reachable else "medium",
+                category="Infrastructure Management Exposure",
+                finding="The default gateway exposes management surfaces to the assessed client segment.",
+                evidence=f"{gateway.ip} exposes management-associated port(s): {','.join(map(str, reachable))}",
+                recommendation=(
+                    "Restrict gateway administration to a dedicated management VLAN or approved administrator "
+                    "addresses, disable legacy management protocols, and require MFA where supported."
+                ),
+                confidence="medium",
+            ))
+
+    ordinary_families = {host.os_family for host in hosts if host.os_family in {"windows", "linux", "macOS"}}
+    embedded = [host.ip for host in hosts if host.os_family == "smart/embedded"]
+    if embedded and ordinary_families:
+        findings.append(RiskFinding(
+            severity="medium",
+            category="Network Topology / Segmentation",
+            finding="Smart/embedded and general-purpose systems share the assessed IP segment.",
+            evidence=(
+                f"smart/embedded={','.join(embedded[:10])}; general-purpose platform categories="
+                f"{','.join(sorted(ordinary_families))}"
+            ),
+            recommendation=(
+                "Place untrusted IoT/embedded devices in a restricted VLAN, deny unnecessary east-west traffic, "
+                "and allow only required DNS, NTP, controller, and update destinations."
+            ),
+            confidence="medium",
+        ))
+
+    web_admin = [
+        finding.url
+        for host in hosts
+        for finding in host.web_findings
+        if finding.url.startswith("http://")
+        and any(marker in finding.url.casefold() for marker in ("/admin", "/login", "/setup", "/config"))
+    ]
+    if web_admin:
+        findings.append(RiskFinding(
+            severity="medium",
+            category="Web Management Exposure",
+            finding="Management-related web paths are reachable over unencrypted HTTP.",
+            evidence="; ".join(web_admin[:12]),
+            recommendation="Move administration to trusted HTTPS endpoints and restrict access to management clients.",
+            confidence="medium",
+        ))
+
+    unknown = [host.ip for host in hosts if host.os_family == "unknown"]
+    if hosts and len(unknown) / len(hosts) >= 0.4:
+        findings.append(RiskFinding(
+            severity="info",
+            category="Asset Visibility Gap",
+            finding="A large portion of discovered assets lack a reliable platform classification.",
+            evidence=f"{len(unknown)} of {len(hosts)} assets remain unknown: {','.join(unknown[:12])}",
+            recommendation=(
+                "Correlate DHCP, switch/controller, endpoint-management, and authenticated inventory data before "
+                "making patch or segmentation decisions."
+            ),
+            confidence="high",
+        ))
+
+    for host in hosts:
+        for risk in host.risks:
+            if risk.cve_ids:
+                findings.append(risk)
     return deduplicate_risks(findings)

@@ -22,6 +22,7 @@ class WebFinding:
     status_code: int
     title: str = ""
     finding: str = ""
+    tls_certificate_status: str = "not_applicable"
 
 @dataclass
 class RiskFinding:
@@ -33,6 +34,8 @@ class RiskFinding:
     confidence: str = "high"
     source_type: str = "active"
     evidence_type: str = "active_assessment"
+    cve_ids: List[str] = field(default_factory=list)
+    references: List[str] = field(default_factory=list)
 
 @dataclass
 class DNSRecord:
@@ -97,6 +100,7 @@ class HostResult:
     route_hops: List[RouteHop] = field(default_factory=list)
     shares: List[ShareFinding] = field(default_factory=list)
     open_ports: Dict[int, str] = field(default_factory=dict)
+    service_details: Dict[int, Dict[str, str]] = field(default_factory=dict)
     web_findings: List[WebFinding] = field(default_factory=list)
     risks: List[RiskFinding] = field(default_factory=list)
     passive_observed_protocols: List[str] = field(default_factory=list)

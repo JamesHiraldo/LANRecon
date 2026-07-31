@@ -1,7 +1,7 @@
 @echo off
 setlocal EnableExtensions
 
-set "LANRECON_VERSION=0.7.1"
+set "LANRECON_VERSION=0.8.0"
 set "LANRECON_ROOT=%~dp0"
 set "LANRECON_PYTHON="
 set "LANRECON_PYTHON_ARGS="

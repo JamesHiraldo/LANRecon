@@ -2,7 +2,7 @@
 
 LANRecon Pro is a defensive, authorized LAN asset-discovery, topology, and risk-mapping tool. It profiles the current network, builds a broadcast-domain ARP/MAC inventory, discovers private-network assets, categorizes Windows/Linux/macOS/smart devices, identifies reachable services and anonymous shares, enumerates local DNS names, and creates JSON, text, and optional interactive HTML reports.
 
-Version 0.7.1 supports Windows and Linux, automatically shows the current public IP (with `--no-public-ip` opt-out), and provides separately identified Windows and Linux providers for the gated **Authorized ARP Interception Assessment**. The active adapter is single-target, time-bounded, disabled by default, and never downloads or installs its external utility.
+Version 0.8.0 supports Windows and Linux, automatically shows the current public IP (with `--no-public-ip` opt-out), adds evidence-qualified offline CVE candidates and broader topology/segmentation findings, and provides separately identified Windows and Linux providers for the gated **Authorized ARP Interception Assessment**. The active adapter is single-target, time-bounded, disabled by default, and never downloads or installs its external utility.
 
 > Use LANRecon only on networks you own or have explicit permission to assess. It does not exploit services, brute-force names or credentials, bypass authentication, or modify remote systems. Reachability and behavioral findings are indicators to validate, not proof of a vulnerability or compromise.
 
@@ -263,7 +263,7 @@ The CLI prints a warning, and LANRecon attempts owner-only permissions where sup
 
 ## Colored launchers
 
-Run the colored Windows 0.7.1 menu from the project folder:
+Run the colored Windows 0.8.0 menu from the project folder:
 
 ```powershell
 .\lanrecon.bat
@@ -302,6 +302,7 @@ Reports can include:
 - Nmap service/version/OS/traceroute evidence only after consent, or bounded socket reachability.
 - Optional SMB/NFS enumeration with no supplied credential and no brute-force script.
 - Defensive exposure findings and optional common web-surface checks.
+- Structured Nmap service product/version/CPE evidence and conservative offline CVE candidates for a small curated catalog. A candidate is not proof of vulnerability: vendor backports, installed patches, architecture, and configuration require authenticated validation.
 - Passive flow edges, observed application protocols, and separate passive behavioral findings.
 
 Topology edges state their basis:
@@ -328,6 +329,12 @@ lanrecon_arp_audit_YYYYMMDDTHHMMSSffffffZ.json
 JSON contains structured profile, local posture, DNS, topology, assets, services, active findings, evidence/confidence, and summary counts. When capture is enabled, `passive_monitoring` adds settings/times, metrics, limitations, bounded flow aggregates, detector statistics, and sanitized deduplicated findings. Text mirrors this section. `--graph` adds searchable/filterable service, share, topology, and passive-flow context.
 
 The separate ARP audit contains only the feature name, acknowledgement result, authorization reference, exact interface/target/gateway, duration/timestamps, termination reason, restoration status, tool path/hash, state transitions, and PCAP/payload-storage booleans. It never records tool traffic, passwords, cookies, tokens, messages, browsing history, or other captured content.
+
+### CVE-candidate boundary
+
+LANRecon does not run exploit scripts, a generic Nmap `vuln` script category, or an online vulnerability lookup. It correlates exact Nmap product/version fingerprints against a deliberately small offline catalog and reports the result as a candidate with confidence, observed evidence, remediation, and an authoritative reference. Current high-signal correlations include selected Portable OpenSSH, Apache HTTP Server, Samba, vsftpd, and legacy Windows RDP/SMB cases.
+
+The catalog is not an authenticated patch inventory and is not exhaustive. Distribution packages frequently backport fixes without changing an upstream-looking banner, services can hide or falsify versions, and many CVEs require particular modules or configuration. Validate candidates with vendor package inventory, patch-management data, configuration review, and the linked advisory before treating them as findings. The catalog revision is recorded in candidate evidence.
 
 ## Important options
 
@@ -390,6 +397,7 @@ The separate ARP audit contains only the feature name, acknowledgement result, a
 - Windows capture failure: verify Npcap, exact adapter name, and local capture permissions.
 - Linux/macOS permission denied: use an approved capture group/capability or privilege boundary; LANRecon will not alter it.
 - Linux ARP preflight failure: verify the explicit `dsniff-linux` provider, distro-managed executable path, libpcap/libnet, root privileges, exact interface, neighbor mappings, and forwarding prepared under your change policy.
+- HTTPS certificate warnings: LANRecon first attempts normal certificate validation. If an internal service has an untrusted, expired, mismatched, or self-signed certificate, the bounded probe retries locally with verification disabled, suppresses only the expected library warning, and records a `TLS Configuration` risk instead of flooding the console.
 - Filter rejected: retry `arp or ip or ip6`, then verify local libpcap/Npcap syntax.
 - Few flows: expected on switched LANs; use an authorized mirror/SPAN/tap or endpoint sensor.
 - False positives: start with `balanced`/`quiet`, document management and DNS hosts, then validate against endpoint, authentication, DHCP, DNS, switch, and firewall logs.

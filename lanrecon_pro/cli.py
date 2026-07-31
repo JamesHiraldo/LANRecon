@@ -18,6 +18,7 @@ from rich.text import Text
 
 from . import __version__
 from .arp_inventory import build_arp_inventory
+from .cves import assess_cve_candidates
 from .discovery import ping_sweep
 from .dnsenum import enumerate_local_dns
 from .fingerprint import infer_device_type, infer_os_family
@@ -183,10 +184,17 @@ def print_host_detail(host: HostResult) -> None:
         risk_table = Table(title="Defensive risk indicators (not exploit confirmation)", title_style="bold yellow", header_style="bold yellow", border_style="yellow")
         risk_table.add_column("Severity")
         risk_table.add_column("Finding")
+        risk_table.add_column("CVE candidate(s)")
         risk_table.add_column("Evidence")
         risk_table.add_column("Recommendation")
         for risk in host.risks:
-            risk_table.add_row(_severity_text(risk.severity), risk.finding, risk.evidence, risk.recommendation)
+            risk_table.add_row(
+                _severity_text(risk.severity),
+                risk.finding,
+                ", ".join(risk.cve_ids) or "none",
+                risk.evidence,
+                risk.recommendation,
+            )
         console.print(risk_table)
 
 
@@ -196,10 +204,17 @@ def print_network_risks(report: ScanReport) -> None:
     table = Table(title="Network-wide topology and segmentation indicators", title_style="bold yellow", header_style="bold yellow", border_style="yellow")
     table.add_column("Severity")
     table.add_column("Finding")
+    table.add_column("CVE candidate(s)")
     table.add_column("Evidence")
     table.add_column("Recommendation")
     for risk in report.network_risks:
-        table.add_row(_severity_text(risk.severity), risk.finding, risk.evidence, risk.recommendation)
+        table.add_row(
+            _severity_text(risk.severity),
+            risk.finding,
+            ", ".join(risk.cve_ids) or "none",
+            risk.evidence,
+            risk.recommendation,
+        )
     console.print(table)
 
 
@@ -1316,6 +1331,7 @@ def _main() -> None:
             if host.vendor == "unknown":
                 host.vendor = arp_entry.vendor
         host.open_ports = dict(sorted((service.get("open_ports") or {}).items()))
+        host.service_details = dict(sorted((service.get("service_details") or {}).items()))
         host.os_guess = service.get("os_guess", "unknown")
         host.route_hops = service.get("route_hops", [])
         host.shares = share_results.get(host.ip, [])
@@ -1333,6 +1349,7 @@ def _main() -> None:
         host.device_type = infer_device_type(host.ip, profile.gateway, host.vendor, host.open_ports, host.hostname, host.os_guess)
         host.risks.extend(assess_port_risks(host.ip, host.open_ports))
         host.risks.extend(assess_share_risks(host.ip, host.shares))
+        host.risks.extend(assess_cve_candidates(host))
         if args.web_check:
             host.web_findings = check_web(host.ip, host.open_ports)
             host.risks.extend(web_risks(host.web_findings))
@@ -1372,6 +1389,7 @@ def _main() -> None:
         "dns_records": len(dns_records),
         "topology_links": len(topology_links),
         "network_risk_findings": len(network_risks),
+        "cve_candidates": sum(len(risk.cve_ids) for host in hosts for risk in host.risks),
         "arp_mac_addresses": len(arp_entries),
         "shares_discovered": sum(len(host.shares) for host in hosts),
         "os_fingerprints": sum(host.os_family != "unknown" for host in hosts),
@@ -1398,6 +1416,7 @@ def _main() -> None:
             "traceroute_requested": args.trace_routes,
             "share_enumeration_requested": args.share_enum,
             "share_credentials_supplied": False,
+            "cve_correlation": "offline curated banner/version candidates; no vulnerability exploitation",
             "passive_monitoring_enabled": passive_report is not None,
             "passive_promiscuous": passive_report.promiscuous if passive_report else False,
         },

@@ -25,7 +25,14 @@ class FakeScanner:
 
 def test_os_and_route_options_are_fixed_and_parsed(monkeypatch):
     host = FakeHost({
-        "tcp": {445: {"state": "open", "name": "microsoft-ds", "product": "Windows", "version": "11"}},
+        "tcp": {445: {
+            "state": "open",
+            "name": "microsoft-ds",
+            "product": "Windows",
+            "version": "11",
+            "extrainfo": "workgroup: WORKGROUP",
+            "cpe": "cpe:/o:microsoft:windows_11",
+        }},
         "osmatch": [{"name": "Microsoft Windows 11", "accuracy": "98"}],
         "trace": {"hops": [{"ttl": "1", "ipaddr": "192.168.1.1", "host": "router", "rtt": "1.1"}]},
     })
@@ -37,6 +44,14 @@ def test_os_and_route_options_are_fixed_and_parsed(monkeypatch):
     assert "--traceroute" in scanner.arguments
     assert result["192.168.1.25"]["os_accuracy"] == "98"
     assert result["192.168.1.25"]["route_hops"][0].ip == "192.168.1.1"
+    assert result["192.168.1.25"]["service_details"][445] == {
+        "protocol": "tcp",
+        "name": "microsoft-ds",
+        "product": "Windows",
+        "version": "11",
+        "extra_info": "workgroup: WORKGROUP",
+        "cpe": "cpe:/o:microsoft:windows_11",
+    }
 
 
 def test_share_scan_selects_only_named_discovery_scripts(monkeypatch):
